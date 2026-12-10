@@ -1,0 +1,27 @@
+import "dotenv/config";
+
+interface EnvConfig {
+  PORT: number;
+  NODE_ENV: "development" | "production" | "test";
+  MONGO_URI: string;
+  CORS_ORIGIN: string;
+  JWT_SECRET: string;
+  JWT_EXPIRES_IN: string;
+}
+
+const getEnv = (key: string, fallback?: string): string => {
+  const value = process.env[key] ?? fallback;
+  if (!value) {
+    throw new Error(`Missing required environment variable: ${key}`);
+  }
+  return value;
+};
+
+export const env: EnvConfig = {
+  PORT: Number(getEnv("PORT", "5000")),
+  NODE_ENV: getEnv("NODE_ENV", "development") as EnvConfig["NODE_ENV"],
+  MONGO_URI: getEnv("MONGO_URI"),
+  CORS_ORIGIN: getEnv("CORS_ORIGIN", "http://localhost:5173"),
+  JWT_SECRET: getEnv("JWT_SECRET"),
+  JWT_EXPIRES_IN: getEnv("JWT_EXPIRES_IN", "7d"),
+};
