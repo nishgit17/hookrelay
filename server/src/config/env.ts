@@ -7,6 +7,7 @@ interface EnvConfig {
   CORS_ORIGIN: string;
   JWT_SECRET: string;
   JWT_EXPIRES_IN: string;
+  BASE_URL: string;
 }
 
 const getEnv = (key: string, fallback?: string): string => {
@@ -24,4 +25,5 @@ export const env: EnvConfig = {
   CORS_ORIGIN: getEnv("CORS_ORIGIN", "http://localhost:5173"),
   JWT_SECRET: getEnv("JWT_SECRET"),
   JWT_EXPIRES_IN: getEnv("JWT_EXPIRES_IN", "7d"),
+  BASE_URL: getEnv("BASE_URL", "http://localhost:5000"),
 };

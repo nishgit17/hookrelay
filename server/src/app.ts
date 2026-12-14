@@ -6,6 +6,7 @@ import { env } from "./config/env.js";
 import { ApiError } from "./utils/ApiError.js";
 import { errorHandler } from "./middlewares/error.middleware.js";
 import authRoutes from "./routes/auth.routes.js";
+import endpointRoutes from "./routes/endpoint.route.js"
 
 const app = express();
 
@@ -30,6 +31,7 @@ app.get("/api/v1/health", (_req, res)=>{
 });
 
 app.use("/api/v1/auth", authRoutes);
+app.use("/api/v1/endpoints", endpointRoutes);
 
 //4. Catch-all 404(compatible with both Express 4 and Express 5)
 app.use((req, _res, next) => {
