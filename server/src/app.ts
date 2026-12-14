@@ -7,22 +7,30 @@ import { ApiError } from "./utils/ApiError.js";
 import { errorHandler } from "./middlewares/error.middleware.js";
 import authRoutes from "./routes/auth.routes.js";
 import endpointRoutes from "./routes/endpoint.route.js"
+import ingestRoutes from "./routes/ingest.routes.js"
 
 const app = express();
 
 //1. Security and Logging
 app.use(helmet());
 app.use(cors({ origin: env.CORS_ORIGIN, credentials: true }));
-if(env.NODE_ENV === 'development'){
+if (env.NODE_ENV === 'development') {
     app.use(morgan("dev"));
-} 
+}
 
 //2. Body Parsing
-app.use(express.json({ limit: "1mb"}));
-app.use(express.urlencoded({extended:true, limit: "1mb"}));
+app.use(
+    express.json({
+        limit: "1mb",
+        verify: (req, _res, buf) => {
+            (req as express.Request).rawBody = buf;
+        },
+    })
+);
+app.use(express.urlencoded({ extended: true, limit: "1mb" }));
 
 //3. API Routes
-app.get("/api/v1/health", (_req, res)=>{
+app.get("/api/v1/health", (_req, res) => {
     res.status(200).json({
         success: true,
         message: "HookRelay API is running",
@@ -32,6 +40,7 @@ app.get("/api/v1/health", (_req, res)=>{
 
 app.use("/api/v1/auth", authRoutes);
 app.use("/api/v1/endpoints", endpointRoutes);
+app.use("/ingest", ingestRoutes);
 
 //4. Catch-all 404(compatible with both Express 4 and Express 5)
 app.use((req, _res, next) => {
