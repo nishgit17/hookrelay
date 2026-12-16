@@ -8,6 +8,7 @@ import { errorHandler } from "./middlewares/error.middleware.js";
 import authRoutes from "./routes/auth.routes.js";
 import endpointRoutes from "./routes/endpoint.route.js"
 import ingestRoutes from "./routes/ingest.routes.js"
+import eventRoutes from "./routes/event.routes.js"
 
 const app = express();
 
@@ -18,7 +19,7 @@ if (env.NODE_ENV === 'development') {
     app.use(morgan("dev"));
 }
 
-//2. Body Parsing
+// 2. Body Parsing (preserve exact raw bytes on req.rawBody for HMAC verification)
 app.use(
     express.json({
         limit: "1mb",
@@ -40,6 +41,7 @@ app.get("/api/v1/health", (_req, res) => {
 
 app.use("/api/v1/auth", authRoutes);
 app.use("/api/v1/endpoints", endpointRoutes);
+app.use("/api/v1/events", eventRoutes);
 app.use("/ingest", ingestRoutes);
 
 //4. Catch-all 404(compatible with both Express 4 and Express 5)
