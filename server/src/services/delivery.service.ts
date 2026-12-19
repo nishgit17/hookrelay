@@ -4,10 +4,15 @@ import {
   type IWebhookEvent,
 } from "../models/webhookEvent.model.js";
 import { DeliveryAttempt } from "../models/deliveryAttempt.model.js";
+import { env } from "../config/env.js";
 import { computeHmacSignature } from "../utils/crypto.js";
+import {
+  isRetryableFailure,
+  parseRetryAfterMs,
+  calculateNextRetryDelayMs,
+} from "../utils/retryPolicy.js";
 
 const MAX_RESPONSE_BODY_LENGTH = 2000;
-const BASE_RETRY_DELAY_MS = 10_000; // Placeholder fixed delay (upgraded to exponential backoff + jitter on Day 8)
 const PAUSED_ENDPOINT_DELAY_MS = 30_000;
 
 export interface DispatchOutcome {
@@ -16,11 +21,43 @@ export interface DispatchOutcome {
   responseBody: string;
   durationMs: number;
   errorMessage: string | null;
+  retryAfterMs: number | null;
 }
 
 /**
+ * Releases events stuck in PROCESSING longer than WORKER_LOCK_TIMEOUT_MS
+ * (e.g., after an abrupt worker crash, OOM kill, or network partition).
+ */
+export const recoverStaleLocks = async (): Promise<number> => {
+  const now = new Date();
+  const staleCutoff = new Date(now.getTime() - env.WORKER_LOCK_TIMEOUT_MS);
+
+  const result = await WebhookEvent.updateMany(
+    {
+      status: "PROCESSING",
+      lockedAt: { $ne: null, $lte: staleCutoff },
+    },
+    {
+      $set: {
+        status: "RETRYING",
+        lockedAt: null,
+        nextRetryAt: now,
+        lastError: "Recovered from stale worker lock after worker timeout or crash",
+      },
+    }
+  );
+
+  if (result.modifiedCount > 0) {
+    console.warn(
+      `[Worker] Recovered ${result.modifiedCount} stale PROCESSING lock(s)`
+    );
+  }
+
+  return result.modifiedCount;
+};
+
+/**
  * Atomically claims the oldest due PENDING or RETRYING event and locks it as PROCESSING.
- * Atomic findOneAndUpdate ensures multiple workers never double-deliver the same event.
  */
 export const claimNextDueEvent = async (): Promise<IWebhookEvent | null> => {
   const now = new Date();
@@ -81,13 +118,17 @@ export const dispatchWebhook = async (
     const rawText = await response.text().catch(() => "");
     const responseBody = rawText.slice(0, MAX_RESPONSE_BODY_LENGTH);
     const success = response.status >= 200 && response.status < 300;
+    const retryAfterMs = parseRetryAfterMs(response.headers.get("retry-after"));
 
     return {
       success,
       responseStatusCode: response.status,
       responseBody,
       durationMs,
-      errorMessage: success ? null : `Destination responded with HTTP ${response.status}`,
+      errorMessage: success
+        ? null
+        : `Destination responded with HTTP ${response.status}`,
+      retryAfterMs,
     };
   } catch (error) {
     const durationMs = Date.now() - startMs;
@@ -104,6 +145,7 @@ export const dispatchWebhook = async (
       responseBody: "",
       durationMs,
       errorMessage,
+      retryAfterMs: null,
     };
   } finally {
     clearTimeout(timeoutId);
@@ -112,12 +154,11 @@ export const dispatchWebhook = async (
 
 /**
  * Processes a single claimed event: delivers it, logs the DeliveryAttempt,
- * and updates the WebhookEvent status cleanly.
+ * and applies retryability rules + exponential backoff with jitter.
  */
 export const processEvent = async (event: IWebhookEvent): Promise<void> => {
   const endpoint = await Endpoint.findById(event.endpointId);
 
-  // If the user deleted the endpoint after ingestion, move event directly to DLQ
   if (!endpoint) {
     await WebhookEvent.updateOne(
       { _id: event._id },
@@ -133,7 +174,6 @@ export const processEvent = async (event: IWebhookEvent): Promise<void> => {
     return;
   }
 
-  // If the endpoint is paused, release the lock and postpone without burning an attempt
   if (!endpoint.isActive) {
     await WebhookEvent.updateOne(
       { _id: event._id },
@@ -153,7 +193,6 @@ export const processEvent = async (event: IWebhookEvent): Promise<void> => {
   const attemptNumber = event.attemptCount + 1;
   const outcome = await dispatchWebhook(event, endpoint, attemptNumber);
 
-  // Persist immutable attempt log
   await DeliveryAttempt.create({
     eventId: event._id,
     endpointId: endpoint._id,
@@ -186,11 +225,35 @@ export const processEvent = async (event: IWebhookEvent): Promise<void> => {
     return;
   }
 
-  // Failure path: attemptNumber tracks total attempts (1 initial + maxRetries retries)
+  const retryable = isRetryableFailure(outcome.responseStatusCode);
+
+  if (!retryable) {
+    await WebhookEvent.updateOne(
+      { _id: event._id },
+      {
+        $set: {
+          status: "DLQ",
+          attemptCount: attemptNumber,
+          lockedAt: null,
+          lastError: `Permanent error (${outcome.errorMessage}) — moved directly to DLQ`,
+        },
+      }
+    );
+    console.log(
+      `[Worker] Event ${event._id} permanent failure on attempt #${attemptNumber} (${outcome.errorMessage}) -> DLQ immediately`
+    );
+    return;
+  }
+
   const retriesRemaining = attemptNumber <= event.maxRetries;
 
   if (retriesRemaining) {
-    const nextRetryAt = new Date(Date.now() + BASE_RETRY_DELAY_MS);
+    const delayMs = calculateNextRetryDelayMs(
+      attemptNumber,
+      outcome.retryAfterMs
+    );
+    const nextRetryAt = new Date(Date.now() + delayMs);
+
     await WebhookEvent.updateOne(
       { _id: event._id },
       {
@@ -204,7 +267,7 @@ export const processEvent = async (event: IWebhookEvent): Promise<void> => {
       }
     );
     console.log(
-      `[Worker] Event ${event._id} FAILED attempt #${attemptNumber} (${outcome.errorMessage}). Retrying at ${nextRetryAt.toISOString()}`
+      `[Worker] Event ${event._id} FAILED attempt #${attemptNumber} (${outcome.errorMessage}). Backoff: ${(delayMs / 1000).toFixed(1)}s -> retry at ${nextRetryAt.toISOString()}`
     );
   } else {
     await WebhookEvent.updateOne(
@@ -219,7 +282,7 @@ export const processEvent = async (event: IWebhookEvent): Promise<void> => {
       }
     );
     console.log(
-      `[Worker] Event ${event._id} exhausted retries -> moved to DLQ (${outcome.errorMessage})`
+      `[Worker] Event ${event._id} exhausted ${event.maxRetries} retries -> moved to DLQ (${outcome.errorMessage})`
     );
   }
 };

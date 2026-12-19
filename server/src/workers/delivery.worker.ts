@@ -4,28 +4,43 @@ import { env } from "../config/env.js";
 import {
   claimNextDueEvent,
   processEvent,
+  recoverStaleLocks,
 } from "../services/delivery.service.js";
+
+const STALE_SWEEP_INTERVAL_MS = 30_000;
 
 let isShuttingDown = false;
 let activeJobPromise: Promise<void> | null = null;
+let lastSweepAt = 0;
 
 const sleep = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
 
+const maybeRecoverStaleLocks = async (): Promise<void> => {
+  const now = Date.now();
+  if (now - lastSweepAt < STALE_SWEEP_INTERVAL_MS) return;
+  lastSweepAt = now;
+  await recoverStaleLocks();
+};
+
 const runWorkerLoop = async (): Promise<void> => {
   console.log(
-    `[Worker] Delivery engine started (poll interval: ${env.WORKER_POLL_INTERVAL_MS}ms)`
+    `[Worker] Delivery engine started (poll: ${env.WORKER_POLL_INTERVAL_MS}ms, lockTimeout: ${env.WORKER_LOCK_TIMEOUT_MS}ms, baseBackoff: ${env.WORKER_BASE_RETRY_DELAY_MS}ms)`
   );
+
+  // Run an immediate crash-recovery sweep on boot
+  await maybeRecoverStaleLocks();
 
   while (!isShuttingDown) {
     try {
+      await maybeRecoverStaleLocks();
+
       const event = await claimNextDueEvent();
 
       if (event) {
         activeJobPromise = processEvent(event);
         await activeJobPromise;
         activeJobPromise = null;
-        // Immediately check if another due event is waiting instead of sleeping
         continue;
       }
     } catch (error) {
@@ -45,9 +60,8 @@ const shutdown = async (signal: string): Promise<void> => {
   isShuttingDown = true;
   console.log(`\n[Worker] ${signal} received. Finishing active delivery...`);
 
-  // Wait for any in-flight HTTP request to finish updating MongoDB before closing DB
   if (activeJobPromise) {
-    await activeJobPromise.catch(() => {});
+    await activeJobPromise.catch(() => { });
   }
 
   await mongoose.connection.close();

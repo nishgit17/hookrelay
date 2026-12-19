@@ -101,6 +101,9 @@ webhookEventSchema.index({ userId: 1, createdAt: -1 });
 // 3. Per-endpoint status filtering index (e.g., view DLQ events for one endpoint)
 webhookEventSchema.index({ endpointId: 1, status: 1, createdAt: -1 });
 
+// 4. Stale-lock recovery index : find PROCESSING events whose worker likely crashed
+webhookEventSchema.index({ status : 1, lockedAt: 1});
+
 export const WebhookEvent: Model<IWebhookEvent> = mongoose.model<IWebhookEvent>(
   "WebhookEvent",
   webhookEventSchema
