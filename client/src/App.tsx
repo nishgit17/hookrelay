@@ -4,6 +4,7 @@ import { ProtectedRoute, PublicOnlyRoute } from "./components/RouteGuards";
 import { AppLayout } from "./components/AppLayout";
 import { LoginPage } from "./pages/LoginPage";
 import { RegisterPage } from "./pages/RegisterPage";
+import { OverviewPage } from "./pages/OverviewPage";
 import { PlaceholderPage } from "./pages/PlaceholderPage";
 
 export default function App() {
@@ -20,16 +21,7 @@ export default function App() {
           {/* Protected Dashboard Routes */}
           <Route element={<ProtectedRoute />}>
             <Route element={<AppLayout />}>
-              <Route
-                path="/"
-                element={
-                  <PlaceholderPage
-                    title="Overview"
-                    description="Delivery KPIs, latency metrics, and endpoint health."
-                    milestone="Scheduled for Day 11"
-                  />
-                }
-              />
+              <Route path="/" element={<OverviewPage />} />
               <Route
                 path="/endpoints"
                 element={
