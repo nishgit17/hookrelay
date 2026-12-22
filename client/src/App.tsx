@@ -5,7 +5,9 @@ import { AppLayout } from "./components/AppLayout";
 import { LoginPage } from "./pages/LoginPage";
 import { RegisterPage } from "./pages/RegisterPage";
 import { OverviewPage } from "./pages/OverviewPage";
-import { PlaceholderPage } from "./pages/PlaceholderPage";
+import { EndpointsPage } from "./pages/EndpointsPage";
+import { EventsPage } from "./pages/EventsPage";
+import { DlqPage } from "./pages/DlqPage";
 
 export default function App() {
   return (
@@ -22,36 +24,9 @@ export default function App() {
           <Route element={<ProtectedRoute />}>
             <Route element={<AppLayout />}>
               <Route path="/" element={<OverviewPage />} />
-              <Route
-                path="/endpoints"
-                element={
-                  <PlaceholderPage
-                    title="Endpoints"
-                    description="Create ingest URLs, rotate HMAC secrets, and toggle pause/resume."
-                    milestone="Scheduled for Day 12"
-                  />
-                }
-              />
-              <Route
-                path="/events"
-                element={
-                  <PlaceholderPage
-                    title="Events"
-                    description="Filter webhook traffic, inspect payloads, and trace delivery attempts."
-                    milestone="Scheduled for Day 13"
-                  />
-                }
-              />
-              <Route
-                path="/dlq"
-                element={
-                  <PlaceholderPage
-                    title="Dead Letter Queue"
-                    description="Inspect permanently failed deliveries and trigger single or bulk replays."
-                    milestone="Scheduled for Day 13"
-                  />
-                }
-              />
+              <Route path="/endpoints" element={<EndpointsPage />} />
+              <Route path="/events" element={<EventsPage />} />
+              <Route path="/dlq" element={<DlqPage />} />
             </Route>
           </Route>
 
